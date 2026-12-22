@@ -1,102 +1,190 @@
-# 🚀 Baia
+# Baia
 
-API SaaS multi-tenant desenvolvida com **Java 21, Spring Boot 4 e PostgreSQL**, com isolamento de dados por schema, autenticação JWT, gerenciamento de sessões e controle de acesso baseado em papéis (RBAC).
+**API SaaS multi-tenant para gestão de projetos e tarefas, em que cada organização tem seu próprio schema no PostgreSQL.**
 
-A aplicação permite criar e gerenciar múltiplos tenants em uma única instância, mantendo os dados de cada organização isolados em schemas independentes do PostgreSQL.
+`Java 21` · `Spring Boot 4` · `PostgreSQL 16` · `Flyway` · `JWT` · `Docker` · `Testcontainers`
 
-## ✨ Funcionalidades
+## Sumário
 
-- 🏢 **Multi-tenancy:** isolamento de dados por schema no PostgreSQL.
-- 🔐 **Autenticação JWT:** access tokens de curta duração e refresh tokens com rotação.
-- 🔄 **Gerenciamento de sessões:** revogação de sessões, detecção de reutilização de tokens e logout.
-- 👥 **Controle de acesso (RBAC):** permissões para administradores da plataforma, administradores de tenants e membros.
-- 📦 **Gestão de projetos:** criação, edição, exclusão e listagem paginada.
-- 📋 **Gestão de tarefas:** atribuição de responsáveis, prioridades, prazos e controle de status, com filtros (prioridade, busca textual, atrasadas, prazo) e ordenação.
-- 💬 **Comentários em tarefas:** discussão por tarefa, com edição só pelo autor e moderação por administradores.
-- 💳 **Planos SaaS:** FREE, PRO e ENTERPRISE, com limites de usuários e projetos.
-- 📝 **Auditoria:** registro transacional de operações realizadas por usuários.
-- ⚡ **Cache de tenants:** diretório com TTL configurável e invalidação de cache.
-- 🔄 **Migrations independentes:** Flyway para o schema público e para cada tenant.
-- 📊 **Observabilidade:** Spring Boot Actuator, métricas Prometheus e logs correlacionados (`requestId`, tenant e usuário em cada linha).
-- 🧹 **Auto-recuperação do onboarding:** cadastros interrompidos têm o slug liberado automaticamente.
-- 🤖 **CI:** GitHub Actions executa build e testes (com Testcontainers) a cada push e pull request.
-- 📄 **Tratamento padronizado de erros:** respostas compatíveis com RFC 9457.
-- 🧪 **Testes automatizados:** testes unitários e de integração com Testcontainers.
+- [Visão geral](#visão-geral)
+- [Arquitetura](#arquitetura)
+- [Começando](#começando)
+- [Exemplos de uso](#exemplos-de-uso)
+- [Endpoints](#endpoints)
+- [Regras de negócio](#regras-de-negócio)
+- [Segurança](#segurança)
+- [Configuração](#configuração)
+- [Testes e CI](#testes-e-ci)
+- [Produção](#produção)
+- [Próximos passos](#próximos-passos)
 
-## 🏗️ Arquitetura
+## Visão geral
 
-O sistema utiliza a estratégia **Schema-per-Tenant**, na qual cada organização possui seu próprio schema no PostgreSQL.
+A Baia atende várias organizações em uma única instância, mantendo os dados de cada uma isolados.
 
-```text
-PostgreSQL
-│
-├── public
-│   ├── users
-│   ├── tenants
-│   ├── refresh_tokens
-│   └── flyway_schema_history
-│
-├── tenant_acme
-│   ├── projects
-│   ├── tasks
-│   ├── audit_events
-│   └── flyway_schema_history
-│
-└── tenant_globex
-    ├── projects
-    ├── tasks
-    ├── audit_events
-    └── flyway_schema_history
+| Recurso | Descrição |
+|---|---|
+| Multi-tenancy | Um schema por organização |
+| Autenticação | Access token JWT e refresh token com rotação |
+| Papéis | `PLATFORM_ADMIN`, `TENANT_ADMIN` e `MEMBER` |
+| Projetos e tarefas | Responsável, prioridade, prazo, filtros, ordenação e comentários |
+| Planos | FREE, PRO e ENTERPRISE, com limites de uso |
+| Auditoria | Registro na mesma transação da operação |
+| Observabilidade | Actuator, métricas Prometheus e logs correlacionados |
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    C[Cliente] --> R[RequestIdFilter]
+    R --> L[RateLimitFilter]
+    L --> J[JwtAuthenticationFilter]
+    J --> T[TenantFilter]
+    T --> A[Controllers e Services]
+    A --> H[Hibernate multi-tenant]
+    H --> P[(public<br>tenants, users, refresh_tokens)]
+    H --> S[(tenant_slug<br>projects, tasks, comments, audit)]
 ```
 
-### Isolamento multi-tenant
+O tenant vem do JWT. Usuários de um tenant não conseguem trocar de contexto pelo header `X-Tenant-ID`; apenas o `PLATFORM_ADMIN` o usa para escolher uma organização.
 
-- Usuários e registros de tenants ficam centralizados no schema `public`.
-- Cada tenant possui suas próprias tabelas de projetos, tarefas e auditoria.
-- O tenant é identificado a partir das informações do JWT.
-- O `TenantFilter` valida o contexto e define o schema da requisição.
-- O `TenantIdentifierResolver` e o `SchemaMultiTenantConnectionProvider` controlam a resolução do schema.
-- O PostgreSQL utiliza `search_path` para direcionar as operações ao schema correto.
-- O header `X-Tenant-ID` não permite alterar livremente o contexto de uma sessão autenticada.
+```mermaid
+erDiagram
+    TENANT ||--o{ USER : possui
+    USER ||--o{ REFRESH_TOKEN : mantem
+    PROJECT ||--o{ TASK : contem
+    TASK ||--o{ TASK_COMMENT : recebe
+```
 
-### Fluxo de autenticação
+```text
+src/main/java/com/portfolio/baia
+├── auth           login, sessões e refresh tokens
+├── multitenancy   resolução do schema por requisição
+├── security       JWT, autorização e rate limit
+├── tenant         cadastro, planos e provisionamento
+├── user           usuários da organização
+├── project        projetos
+├── task           tarefas e comentários
+├── audit          trilha de auditoria
+└── common         erros, paginação e validações
+```
 
-1. O usuário realiza login sem precisar informar um tenant.
-2. O servidor valida as credenciais.
-3. O JWT recebe as informações de identificação do tenant, quando aplicável.
-4. O `TenantFilter` identifica o contexto da requisição.
-5. O schema correspondente é selecionado para executar as operações.
-6. O acesso aos recursos é validado conforme o papel do usuário.
+## Começando
 
-## 🔐 Segurança e controle de acesso
+**Pré-requisitos:** Docker com Docker Compose. Para rodar fora do container, também o JDK 21.
 
-O sistema implementa três níveis de acesso:
+### Com Docker Compose
 
-| Papel | Permissões |
-|---|---|
-| `PLATFORM_ADMIN` | Gerenciamento global de tenants e planos |
-| `TENANT_ADMIN` | Gerenciamento de usuários e auditoria do próprio tenant |
-| `MEMBER` | Acesso aos recursos operacionais do tenant |
+```bash
+cp .env.example .env   # preencha JWT_SECRET (mín. 32) e a senha do admin (mín. 12)
+docker compose up --build
+```
 
-### Gerenciamento de tokens
+A API responde em `http://localhost:8080`. Confira com `curl http://localhost:8080/actuator/health`.
 
-O gerenciamento de sessões utiliza dois tipos de token:
+### Em desenvolvimento
 
-- **Access Token:** JWT com duração configurável.
-- **Refresh Token:** token opaco, armazenado no banco somente em formato hash SHA-256.
+```bash
+docker compose up db -d
+./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+```
 
-Recursos de segurança:
+No Windows, use `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"`.
 
-- Rotação de refresh tokens.
-- Detecção de reutilização de tokens já rotacionados (tokens revogados por logout ou troca de senha só retornam 401).
-- Revogação de todas as sessões em caso de reutilização detectada.
-- Revogação de sessões após alteração de senha.
-- Revogação de sessões ao desabilitar um usuário.
-- Logout com invalidação do refresh token.
+> **Atenção:** o profile `dev` usa segredo e senha públicos. Nunca o use em um ambiente acessível por terceiros.
 
-## 💳 Planos e limites
+## Exemplos de uso
 
-Os planos possuem limites de usuários e projetos por organização.
+Os valores abaixo são ilustrativos.
+
+### 1. Cadastrar uma organização
+
+```bash
+curl -X POST http://localhost:8080/api/auth/register-tenant \
+  -H 'Content-Type: application/json' \
+  -d '{"tenantName":"Acme","slug":"acme","adminUsername":"ana","adminPassword":"senha-segura-123"}'
+```
+
+```json
+{
+  "accessToken": "<jwt>",
+  "refreshToken": "<token>",
+  "tokenType": "Bearer",
+  "expiresIn": 900,
+  "role": "TENANT_ADMIN",
+  "tenant": "acme"
+}
+```
+
+### 2. Criar um projeto
+
+```bash
+TOKEN="<accessToken>"
+curl -X POST http://localhost:8080/api/projects \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"Site novo","description":"Redesign"}'
+```
+
+### 3. Criar e filtrar tarefas
+
+```bash
+curl -X POST http://localhost:8080/api/projects/<projectId>/tasks \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"title":"Publicar landing page","priority":"HIGH","dueDate":"2027-01-15"}'
+
+curl "http://localhost:8080/api/projects/<projectId>/tasks?priority=HIGH&sort=dueDate&dir=asc" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### 4. Consultar plano e consumo
+
+```bash
+curl http://localhost:8080/api/tenant -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "name": "Acme",
+  "slug": "acme",
+  "plan": "FREE",
+  "users": { "used": 1, "limit": 5 },
+  "projects": { "used": 1, "limit": 3 }
+}
+```
+
+Os erros seguem o RFC 9457 (`application/problem+json`).
+
+## Endpoints
+
+| Método | Caminho | Descrição | Acesso |
+|---|---|---|---|
+| POST | `/api/auth/register-tenant` | Cadastra organização e administrador | Público |
+| POST | `/api/auth/login` | Autentica | Público |
+| POST | `/api/auth/refresh` | Renova os tokens | Refresh token |
+| POST | `/api/auth/logout` | Encerra a sessão | Refresh token |
+| GET | `/api/me` | Usuário atual | Autenticado |
+| POST | `/api/me/password` | Troca a senha | Autenticado |
+| GET | `/api/tenant` | Plano e consumo | Tenant |
+| GET, POST | `/api/users` | Lista (paginada) e cria usuários | `TENANT_ADMIN` |
+| PATCH, DELETE | `/api/users/{id}` | Altera ou remove | `TENANT_ADMIN` |
+| GET, POST | `/api/projects` | Lista e cria projetos | Tenant |
+| GET, PUT | `/api/projects/{id}` | Consulta e altera | Tenant |
+| DELETE | `/api/projects/{id}` | Remove projeto e tarefas | Administradores |
+| GET, POST | `/api/projects/{id}/tasks` | Lista e cria tarefas | Tenant |
+| GET | `/api/tasks/mine` | Minhas tarefas | Tenant |
+| GET, PUT, DELETE | `/api/tasks/{id}` | Consulta, altera e remove | Tenant |
+| PATCH | `/api/tasks/{id}/status` | Muda o status | Tenant |
+| GET, POST | `/api/tasks/{id}/comments` | Lista e cria comentários | Tenant |
+| PUT | `/api/comments/{id}` | Edita comentário | Autor |
+| DELETE | `/api/comments/{id}` | Remove comentário | Autor ou administradores |
+| GET | `/api/audit` | Auditoria | `TENANT_ADMIN` |
+| GET | `/api/admin/tenants` | Lista organizações | `PLATFORM_ADMIN` |
+| PATCH | `/api/admin/tenants/{id}/status` | Ativa ou desativa | `PLATFORM_ADMIN` |
+| PATCH | `/api/admin/tenants/{id}/plan` | Muda o plano | `PLATFORM_ADMIN` |
+| GET | `/actuator/health`, `/actuator/info` | Saúde e informações | Público |
+| GET | `/actuator/prometheus` | Métricas | `PLATFORM_ADMIN` |
+
+## Regras de negócio
 
 | Plano | Usuários | Projetos |
 |---|---:|---:|
@@ -104,276 +192,54 @@ Os planos possuem limites de usuários e projetos por organização.
 | PRO | 50 | 100 |
 | ENTERPRISE | Ilimitado | Ilimitado |
 
-- O plano FREE é atribuído automaticamente durante o cadastro.
-- Somente o `PLATFORM_ADMIN` pode alterar o plano de um tenant.
-- O sistema verifica os limites antes de permitir novas operações. A verificação trava a linha do tenant (`SELECT ... FOR UPDATE`) até o fim da transação, então requisições simultâneas não ultrapassam o limite.
-- Ao ultrapassar um limite, a API retorna HTTP `402 Payment Required`.
+- Ultrapassar um limite retorna `402`. A linha do tenant é travada durante a verificação.
+- **Filtros de tarefas:** `status`, `priority`, `assigneeId`, `q`, `dueBefore` e `overdue`.
+- **Ordenação:** `sort` (`createdAt`, `updatedAt`, `dueDate`, `title`) e `dir` (`asc`, `desc`).
+- **Edição concorrente:** envie o campo `version` no `PUT`; uma versão antiga retorna `409`.
+- **Comentários:** são apagados junto com a tarefa, e o texto não é copiado para a auditoria.
 
-Os limites são centralizados no enum `Plan`.
+## Segurança
 
-## 📋 Gestão de projetos e tarefas
+- Senhas com BCrypt, limitadas a 72 bytes.
+- Refresh tokens armazenados somente como hash SHA-256.
+- O reuso de um token já rotacionado revoga todas as sessões do usuário.
+- Troca de senha e desativação de usuário revogam as sessões.
+- Rate limit por IP em login, refresh e cadastro.
 
-### Projetos
+## Configuração
 
-- Criação, edição e exclusão.
-- Listagem paginada.
-- Filtros por status.
-- Isolamento por tenant.
+| Variável ou propriedade | Padrão | Descrição |
+|---|---|---|
+| `JWT_SECRET` | obrigatória | Chave de assinatura, com 32 caracteres ou mais |
+| `BOOTSTRAP_ADMIN_USERNAME` | vazio | Primeiro administrador da plataforma |
+| `BOOTSTRAP_ADMIN_PASSWORD` | vazio | Senha com 12 caracteres ou mais |
+| `app.security.jwt.expiration` | `15m` | Duração do access token |
+| `app.security.refresh-token.expiration` | `14d` | Duração do refresh token |
+| `app.tenants.cache-ttl` | `5s` | Cache do tenant |
+| `app.tenants.provisioning-timeout` | `15m` | Prazo para liberar cadastros interrompidos |
+| `app.rate-limit.login-per-minute` | `10` | Limite de login por IP |
+| `app.rate-limit.refresh-per-minute` | `30` | Limite de refresh por IP |
+| `app.rate-limit.register-per-hour` | `5` | Limite de cadastro por IP |
 
-### Tarefas
-
-- Criação vinculada a projetos.
-- Atribuição de responsáveis.
-- Controle de prioridade e prazo.
-- Atualização de status.
-- Listagem de tarefas atribuídas ao usuário autenticado.
-- Filtros combináveis: `status`, `priority`, `assigneeId`, `q` (busca em título e descrição, sem diferenciar maiúsculas; `%` e `_` são literais), `dueBefore` (`yyyy-MM-dd`) e `overdue=true` (prazo vencido e não concluídas). `/api/tasks/mine` aceita os mesmos filtros, exceto `assigneeId`.
-- Ordenação com `sort` (`createdAt`, `updatedAt`, `dueDate`, `title`) e `dir` (`asc`/`desc`); campos fora da lista retornam 400. Há desempate estável por `createdAt`.
-- Paginação dos resultados.
-
-### Edição concorrente
-
-Projetos e tarefas têm o campo `version`. Envie-o no `PUT` para receber `409` se o registro tiver mudado desde a leitura.
-
-### Comentários
-
-- Qualquer usuário do tenant lê e comenta nas tarefas.
-- Só o **autor** edita o comentário.
-- O **autor** ou um administrador (`TENANT_ADMIN`/`PLATFORM_ADMIN`) remove.
-- Comentários saem em ordem cronológica e são apagados junto com a tarefa (`ON DELETE CASCADE`).
-- A auditoria registra o evento (`COMMENT`) com o vínculo à tarefa, sem copiar o texto.
-
-## 📝 Auditoria
-
-As operações de criação, alteração e remoção de projetos, tarefas e usuários geram eventos de auditoria.
-
-Características:
-
-- Registro no schema correspondente ao tenant.
-- Persistência na mesma transação da operação principal.
-- Consulta restrita a administradores autorizados.
-- Filtro por tipo de entidade: `PROJECT`, `TASK`, `COMMENT` e `USER`.
-
-## ⚙️ Tecnologias utilizadas
-
-| Tecnologia | Aplicação |
-|---|---|
-| Java 21 | Linguagem principal |
-| Spring Boot 4 | Framework backend |
-| Spring Security | Autenticação e autorização |
-| Spring Data JPA | Persistência de dados |
-| Hibernate | ORM e gerenciamento multi-tenant |
-| PostgreSQL | Banco de dados relacional |
-| Flyway | Versionamento e migrations |
-| JWT | Autenticação baseada em tokens |
-| HikariCP | Pool de conexões |
-| Docker | Containerização |
-| Docker Compose | Orquestração do ambiente |
-| Spring Boot Actuator | Health checks e informações da aplicação |
-| Prometheus | Exposição de métricas |
-| JUnit 5 | Testes automatizados |
-| Mockito | Testes unitários |
-| Testcontainers | Testes de integração com PostgreSQL |
-
-## 🚀 Como executar
-
-### Pré-requisitos
-
-- JDK 21
-- Docker
-- Docker Compose
-
-### Executar com Docker Compose
+## Testes e CI
 
 ```bash
-cp .env.example .env     # preencha JWT_SECRET (mín. 32 caracteres) e a senha do admin (mín. 12)
-docker compose up --build
+./mvnw verify
 ```
 
-O Compose não sobe sem `JWT_SECRET`, `BOOTSTRAP_ADMIN_USERNAME` e `BOOTSTRAP_ADMIN_PASSWORD`: não há segredo nem senha padrão. O Postgres só é publicado em `127.0.0.1`.
+Os testes de integração usam Testcontainers e exigem o Docker em execução. Eles cobrem isolamento entre tenants, concorrência, sessões, permissões, auditoria e provisionamento. O GitHub Actions roda o build, os testes e a imagem Docker.
 
-A aplicação ficará disponível em:
+## Produção
 
-```text
-API:        http://localhost:8080
-PostgreSQL: localhost:5432
-Health:     http://localhost:8080/actuator/health
-Info:       http://localhost:8080/actuator/info
-```
+- O cache de tenants e o rate limit são locais a cada instância. Com várias réplicas, considere Redis ou um API gateway.
+- Atrás de proxy, configure `server.forward-headers-strategy=native`.
+- Access tokens já emitidos valem até expirar.
+- Clientes devem fazer uma renovação de token por vez.
+- Com muitos tenants, rode as migrations em um job separado.
+- Cada resposta traz `X-Request-ID`, e os logs mostram `[requestId|tenant|user]`.
 
-### Executar localmente
+## Próximos passos
 
-Inicie o PostgreSQL:
-
-```bash
-docker compose up db -d
-```
-
-Execute a aplicação:
-
-```bash
-./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
-```
-
-O profile `dev` (`application-dev.yml`) traz um segredo JWT e um admin `root` apenas para desenvolvimento local. Sem ele a aplicação exige `JWT_SECRET`. Nunca use `dev` em um ambiente acessível por terceiros.
-
-No Windows:
-
-```powershell
-.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
-```
-
-### Variáveis de ambiente
-
-| Variável | Descrição |
-|---|---|
-| `JWT_SECRET` | **Obrigatória.** Chave de assinatura JWT (mínimo de 32 caracteres) |
-| `BOOTSTRAP_ADMIN_USERNAME` | Usuário inicial do administrador da plataforma |
-| `BOOTSTRAP_ADMIN_PASSWORD` | Senha inicial do administrador (mínimo de 12 caracteres) |
-| `app.rate-limit.*` | `enabled`, `login-per-minute` (10), `refresh-per-minute` (30), `register-per-hour` (5), por IP |
-| `app.tenants.cache-ttl` | Tempo de vida do cache de tenants |
-| `app.tenants.provisioning-timeout` | Idade a partir da qual uma reserva de slug sem ativação é considerada órfã (padrão `15m`) |
-
-## 🔌 Endpoints da API
-
-### Autenticação
-
-| Método | Endpoint | Descrição |
-|---|---|---|
-| POST | `/api/auth/register-tenant` | Cadastro de tenant e primeiro administrador |
-| POST | `/api/auth/login` | Autenticação |
-| POST | `/api/auth/refresh` | Renovação de tokens |
-| POST | `/api/auth/logout` | Encerramento da sessão |
-
-### Usuário e organização
-
-| Método | Endpoint | Descrição |
-|---|---|---|
-| GET | `/api/me` | Dados do usuário autenticado |
-| POST | `/api/me/password` | Alteração de senha |
-| GET | `/api/tenant` | Plano e consumo do tenant |
-| GET | `/api/users` | Listagem paginada de usuários |
-| POST | `/api/users` | Cadastro de usuário |
-| PATCH | `/api/users/{id}` | Atualização de usuário |
-| DELETE | `/api/users/{id}` | Remoção de usuário |
-
-### Projetos
-
-| Método | Endpoint | Descrição |
-|---|---|---|
-| GET | `/api/projects` | Listagem paginada |
-| POST | `/api/projects` | Criação de projeto |
-| GET | `/api/projects/{id}` | Detalhes do projeto |
-| PUT | `/api/projects/{id}` | Atualização de projeto |
-| DELETE | `/api/projects/{id}` | Remoção de projeto e tarefas (somente administradores) |
-
-### Tarefas
-
-| Método | Endpoint | Descrição |
-|---|---|---|
-| GET | `/api/projects/{id}/tasks` | Listagem de tarefas do projeto (filtros e ordenação) |
-| POST | `/api/projects/{id}/tasks` | Criação de tarefa |
-| GET | `/api/tasks/mine` | Minhas tarefas (aceita os filtros e a ordenação) |
-| GET | `/api/tasks/{id}` | Detalhes da tarefa |
-| PUT | `/api/tasks/{id}` | Atualização de tarefa |
-| DELETE | `/api/tasks/{id}` | Remoção de tarefa |
-| PATCH | `/api/tasks/{id}/status` | Atualização de status |
-
-### Comentários
-
-| Método | Endpoint | Descrição |
-|---|---|---|
-| GET | `/api/tasks/{id}/comments` | Listagem paginada (mais antigo primeiro) |
-| POST | `/api/tasks/{id}/comments` | Novo comentário |
-| PUT | `/api/comments/{id}` | Edição (somente o autor) |
-| DELETE | `/api/comments/{id}` | Remoção (autor ou administrador) |
-
-### Administração da plataforma
-
-| Método | Endpoint | Descrição |
-|---|---|---|
-| GET | `/api/admin/tenants` | Listagem global de tenants |
-| PATCH | `/api/admin/tenants/{id}/status` | Ativação ou desativação |
-| PATCH | `/api/admin/tenants/{id}/plan` | Alteração de plano |
-| GET | `/api/audit` | Consulta de auditoria |
-
-### Observabilidade
-
-| Método | Endpoint | Descrição |
-|---|---|---|
-| GET | `/actuator/health` | Saúde da aplicação |
-| GET | `/actuator/info` | Informações da aplicação |
-| GET | `/actuator/prometheus` | Métricas Prometheus |
-
-**Observação:** os endpoints administrativos exigem `PLATFORM_ADMIN`. Os endpoints de gerenciamento de usuários e auditoria exigem `TENANT_ADMIN`, respeitando o contexto do tenant.
-
-## 🧪 Testes automatizados
-
-Execute a suíte de testes:
-
-```bash
-./mvnw test
-```
-
-### Cobertura de cenários
-
-| Teste | Cenários validados |
-|---|---|
-| `JwtServiceTest` | Geração e validação de JWT |
-| `PlanTest` | Regras e limites dos planos |
-| `TenantIsolationTest` | Isolamento entre tenants e proteção contra troca indevida de contexto |
-| `BaiaApplicationTests` | RBAC e desativação de tenants |
-| `ConcurrencyTest` | Cadastro simultâneo do mesmo slug e limites de plano sob concorrência |
-| `RateLimitFilterTest` | Limites por IP, janela e `Retry-After` |
-| `SaasFeaturesTest` | Sessões, refresh tokens, tarefas, auditoria, limites e paginação |
-| `TaskCollaborationTest` | Filtros e ordenação de tarefas, ciclo e permissões de comentários, isolamento entre tenants e cascade |
-| `ProvisioningReaperTest` | Remoção de reservas órfãs (schema e linha), preservação de reservas recentes e tenants ativos, reuso do slug |
-| `TaskQueryHelpersTest` | Whitelist de ordenação e escape de curingas do `LIKE` (unitário) |
-| `RequestIdFilterTest` | Propagação, geração e sanitização do `X-Request-ID` (unitário) |
-
-Os testes de integração utilizam **Testcontainers**, exigindo Docker em execução.
-
-## ⚠️ Considerações para produção
-
-O projeto contempla algumas decisões arquiteturais importantes e também documenta pontos que exigem atenção em ambientes distribuídos:
-
-- **Pool de conexões:** o HikariCP é compartilhado. O `search_path` precisa ser restaurado corretamente ao devolver cada conexão ao pool.
-- **Cache distribuído:** o `TenantDirectory` mantém cache local por instância. Com múltiplas réplicas, a desativação de um tenant pode levar até o TTL configurado para se propagar. O cache pode ser desabilitado com `0s`.
-- **Concorrência nos limites:** a contagem e a inserção ocorrem sob lock da linha do tenant (`SELECT ... FOR UPDATE`). Criações simultâneas do mesmo tenant são serializadas; tenants diferentes não se bloqueiam.
-- **Cadastro de tenant:** o slug é reservado por um `INSERT` (constraint `UNIQUE`) antes de criar o schema (`provisioning=true`). Só quem reservou cria ou remove o schema. Se o processo morrer entre a reserva e a ativação, o `ProvisioningReaper` (a cada 10 minutos) remove, depois de `app.tenants.provisioning-timeout`, o schema e a linha órfãos, liberando o slug. A linha é travada com `FOR UPDATE` e reconferida na transação, então um cadastro lento nunca tem o tenant ativo apagado, e o slug só é liberado depois do schema removido.
-- **Migrations:** executar migrations de todos os tenants durante o boot é adequado para ambientes menores. Em cenários com centenas de tenants, recomenda-se migrar por meio de um job.
-- **Revogação de access tokens:** JWTs já emitidos continuam válidos (com o papel antigo) até expirarem. O padrão é de 15 minutos; reduza ou adicione uma verificação de versão do token se precisar de efeito imediato.
-- **Renovação simultânea:** duas requisições utilizando o mesmo refresh token podem ser interpretadas como reutilização indevida. Os clientes precisam serializar as renovações.
-- **Rate limiting:** login, refresh e cadastro de tenant têm limite por IP, mas em memória e por instância (com N réplicas o limite efetivo é N vezes maior). Para um limite global use Redis ou o API gateway. Atrás de proxy configure `server.forward-headers-strategy=native`, senão todos os clientes compartilham o IP do proxy.
-
-## 🔎 Logs e correlação
-
-Cada requisição recebe um `X-Request-ID` (o enviado pelo cliente, se tiver até 64 caracteres de `A-Za-z0-9._-`; senão um UUID), devolvido no header da resposta. As linhas de log trazem `[requestId|tenant|user]`:
-
-```text
- INFO [3f1c...|acme|8a2b...] c.p.baia.task.TaskService : ...
-```
-
-Rotas públicas (login, cadastro) mostram tenant e usuário vazios.
-
-## 🐳 Container e CI
-
-- A imagem roda como usuário **não-root**, dimensiona o heap pelo limite de memória do container (`MaxRAMPercentage=75`) e tem `HEALTHCHECK` em `/actuator/health`.
-- `.github/workflows/ci.yml` roda `./mvnw verify` (Java 21, Testcontainers) e valida o build da imagem Docker.
-
-## 🎯 Objetivo do projeto
-
-O Baia foi desenvolvido para explorar desafios reais de arquitetura backend em aplicações SaaS, indo além das operações CRUD convencionais.
-
-O foco está em:
-
-- Arquitetura multi-tenant e isolamento de dados.
-- Segurança de autenticação e gerenciamento de sessões.
-- Controle de acesso e autorização.
-- Consistência transacional e auditoria.
-- Gerenciamento de recursos por planos.
-- Concorrência e gerenciamento de conexões.
-- Testes automatizados de integração.
-- Observabilidade e preparação para ambientes distribuídos.
-
-**Baia: uma API multi-tenant construída com foco em segurança, isolamento, consistência e escalabilidade.**
+- [ ] Documentação OpenAPI/Swagger
+- [ ] Login por e-mail e convite de usuários
+- [ ] Interface web
