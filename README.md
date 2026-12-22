@@ -169,6 +169,8 @@ Os erros seguem o RFC 9457 (`application/problem+json`).
 
 ## Endpoints
 
+A documentação interativa (Swagger UI) fica em `http://localhost:8080/swagger-ui.html`. Ela vem ligada no profile `dev`; no Docker, defina `API_DOCS_ENABLED=true` no `.env`. Use **Authorize** para informar o access token.
+
 | Método | Caminho | Descrição | Acesso |
 |---|---|---|---|
 | POST | `/api/auth/register-tenant` | Cadastra organização e administrador | Público |
@@ -253,7 +255,7 @@ Os testes de integração usam Testcontainers e exigem o Docker em execução. E
 
 ## Próximos passos
 
-- [ ] Documentação OpenAPI/Swagger
+- [x] Documentação OpenAPI/Swagger
 - [ ] Login por e-mail e convite de usuários
 - [x] Interface web (login, quadro de tarefas e equipe)
 - [x] Comentários, edição de tarefas e responsáveis na interface
