@@ -7,6 +7,7 @@
 ## Sumário
 
 - [Visão geral](#visão-geral)
+- [Telas](#telas)
 - [Arquitetura](#arquitetura)
 - [Começando](#começando)
 - [Exemplos de uso](#exemplos-de-uso)
@@ -31,6 +32,16 @@ A Baia atende várias organizações em uma única instância, mantendo os dados
 | Planos | FREE, PRO e ENTERPRISE, com limites de uso |
 | Auditoria | Registro na mesma transação da operação |
 | Observabilidade | Actuator, métricas Prometheus e logs correlacionados |
+
+## Telas
+
+A interface web abre em `http://localhost:8080`. As imagens usam dados de demonstração com a API simulada.
+
+| Login | Equipe |
+|---|---|
+| ![Tela de login](docs/screenshots/login.png) | ![Tela de equipe](docs/screenshots/equipe.png) |
+
+![Quadro de tarefas](docs/screenshots/quadro.png)
 
 ## Arquitetura
 
@@ -242,4 +253,5 @@ Os testes de integração usam Testcontainers e exigem o Docker em execução. E
 
 - [ ] Documentação OpenAPI/Swagger
 - [ ] Login por e-mail e convite de usuários
-- [ ] Interface web
+- [x] Interface web (login, quadro de tarefas e equipe)
+- [ ] Comentários, edição de tarefas e responsáveis na interface
