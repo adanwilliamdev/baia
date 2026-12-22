@@ -1,6 +1,6 @@
 spring:
   application:
-    name: AWOS
+    name: Baia
   datasource:
     url: jdbc:postgresql://localhost:5432/saas_db
     username: saas_user
