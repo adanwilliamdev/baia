@@ -7,4 +7,4 @@ spring:
 logging:
   level:
     root: INFO
-    com.portfolio.awossaas: INFO
+    com.portfolio.baia: INFO
