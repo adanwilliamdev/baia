@@ -1,4 +1,4 @@
-# 🚀 AWOS SaaS
+# 🚀 Baia
 
 API SaaS multi-tenant desenvolvida com **Java 21, Spring Boot 4 e PostgreSQL**, com isolamento de dados por schema, autenticação JWT, gerenciamento de sessões e controle de acesso baseado em papéis (RBAC).
 
@@ -88,7 +88,7 @@ O gerenciamento de sessões utiliza dois tipos de token:
 Recursos de segurança:
 
 - Rotação de refresh tokens.
-- Detecção de reutilização de tokens já consumidos.
+- Detecção de reutilização de tokens já rotacionados (tokens revogados por logout ou troca de senha só retornam 401).
 - Revogação de todas as sessões em caso de reutilização detectada.
 - Revogação de sessões após alteração de senha.
 - Revogação de sessões ao desabilitar um usuário.
@@ -130,6 +130,10 @@ Os limites são centralizados no enum `Plan`.
 - Filtros combináveis: `status`, `priority`, `assigneeId`, `q` (busca em título e descrição, sem diferenciar maiúsculas; `%` e `_` são literais), `dueBefore` (`yyyy-MM-dd`) e `overdue=true` (prazo vencido e não concluídas). `/api/tasks/mine` aceita os mesmos filtros, exceto `assigneeId`.
 - Ordenação com `sort` (`createdAt`, `updatedAt`, `dueDate`, `title`) e `dir` (`asc`/`desc`); campos fora da lista retornam 400. Há desempate estável por `createdAt`.
 - Paginação dos resultados.
+
+### Edição concorrente
+
+Projetos e tarefas têm o campo `version`. Envie-o no `PUT` para receber `409` se o registro tiver mudado desde a leitura.
 
 ### Comentários
 
@@ -248,7 +252,7 @@ No Windows:
 | GET | `/api/me` | Dados do usuário autenticado |
 | POST | `/api/me/password` | Alteração de senha |
 | GET | `/api/tenant` | Plano e consumo do tenant |
-| GET | `/api/users` | Listagem de usuários |
+| GET | `/api/users` | Listagem paginada de usuários |
 | POST | `/api/users` | Cadastro de usuário |
 | PATCH | `/api/users/{id}` | Atualização de usuário |
 | DELETE | `/api/users/{id}` | Remoção de usuário |
@@ -261,7 +265,7 @@ No Windows:
 | POST | `/api/projects` | Criação de projeto |
 | GET | `/api/projects/{id}` | Detalhes do projeto |
 | PUT | `/api/projects/{id}` | Atualização de projeto |
-| DELETE | `/api/projects/{id}` | Remoção de projeto |
+| DELETE | `/api/projects/{id}` | Remoção de projeto e tarefas (somente administradores) |
 
 ### Tarefas
 
@@ -318,7 +322,7 @@ Execute a suíte de testes:
 | `JwtServiceTest` | Geração e validação de JWT |
 | `PlanTest` | Regras e limites dos planos |
 | `TenantIsolationTest` | Isolamento entre tenants e proteção contra troca indevida de contexto |
-| `AwosApplicationTests` | RBAC e desativação de tenants |
+| `BaiaApplicationTests` | RBAC e desativação de tenants |
 | `ConcurrencyTest` | Cadastro simultâneo do mesmo slug e limites de plano sob concorrência |
 | `RateLimitFilterTest` | Limites por IP, janela e `Retry-After` |
 | `SaasFeaturesTest` | Sessões, refresh tokens, tarefas, auditoria, limites e paginação |
@@ -347,7 +351,7 @@ O projeto contempla algumas decisões arquiteturais importantes e também docume
 Cada requisição recebe um `X-Request-ID` (o enviado pelo cliente, se tiver até 64 caracteres de `A-Za-z0-9._-`; senão um UUID), devolvido no header da resposta. As linhas de log trazem `[requestId|tenant|user]`:
 
 ```text
- INFO [3f1c...|acme|8a2b...] c.p.awossaas.task.TaskService : ...
+ INFO [3f1c...|acme|8a2b...] c.p.baia.task.TaskService : ...
 ```
 
 Rotas públicas (login, cadastro) mostram tenant e usuário vazios.
@@ -359,7 +363,7 @@ Rotas públicas (login, cadastro) mostram tenant e usuário vazios.
 
 ## 🎯 Objetivo do projeto
 
-O AWOS SaaS foi desenvolvido para explorar desafios reais de arquitetura backend em aplicações SaaS, indo além das operações CRUD convencionais.
+O Baia foi desenvolvido para explorar desafios reais de arquitetura backend em aplicações SaaS, indo além das operações CRUD convencionais.
 
 O foco está em:
 
@@ -372,4 +376,4 @@ O foco está em:
 - Testes automatizados de integração.
 - Observabilidade e preparação para ambientes distribuídos.
 
-**AWOS SaaS: uma API multi-tenant construída com foco em segurança, isolamento, consistência e escalabilidade.**
+**Baia: uma API multi-tenant construída com foco em segurança, isolamento, consistência e escalabilidade.**
