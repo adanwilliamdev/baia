@@ -7,3 +7,9 @@ app:
   bootstrap:
     admin-username: root
     admin-password: dev-admin-password-123
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
