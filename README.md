@@ -43,6 +43,8 @@ A interface web abre em `http://localhost:8080`. As imagens usam dados de demons
 
 ![Quadro de tarefas](docs/screenshots/quadro.png)
 
+![Edição de tarefa com comentários](docs/screenshots/tarefa.png)
+
 ## Arquitetura
 
 ```mermaid
@@ -254,4 +256,4 @@ Os testes de integração usam Testcontainers e exigem o Docker em execução. E
 - [ ] Documentação OpenAPI/Swagger
 - [ ] Login por e-mail e convite de usuários
 - [x] Interface web (login, quadro de tarefas e equipe)
-- [ ] Comentários, edição de tarefas e responsáveis na interface
+- [x] Comentários, edição de tarefas e responsáveis na interface
