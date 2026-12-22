@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baia</title>
+<style>
+:root{--ink:#16324a;--floor:#e7ece9;--panel:#fff;--wood:#a8691c;--soft:#566b78;--bad:#a12d2d}
+*{box-sizing:border-box}
+body{margin:0;background:var(--floor);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+h1,h2,h3{font-family:"Trebuchet MS",sans-serif;margin:0 0 .6rem}
+input,select,textarea,button{font:inherit;color:inherit;border:1px solid #b9c6c0;border-radius:4px;padding:.5rem .65rem;background:#fff}
+button{background:var(--ink);border-color:var(--ink);color:#fff;cursor:pointer}
+button.alt{background:transparent;color:var(--ink)}
+:focus-visible{outline:3px solid var(--wood);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;padding:.8rem 1.2rem;background:var(--ink);color:#fff;border-bottom:6px solid var(--wood)}
+header h1{margin:0 auto 0 0}header button{border-color:#fff}header button.alt{color:#fff}
+main{padding:1.2rem}
+.bar{display:flex;flex-wrap:wrap;gap:.5rem;margin-bottom:1rem}
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));border:6px solid var(--wood);border-bottom:0;background:var(--panel)}
+.stall{padding:.9rem;border-right:6px solid var(--wood);min-height:320px}.stall:last-child{border:0}
+.task{border-bottom:1px solid #d3ddd8;padding:.7rem 0}.task strong{display:block}.task small{color:var(--soft);display:block;margin-bottom:.4rem}
+.task select{padding:.2rem}
+.login{max-width:360px;margin:8vh auto;background:var(--panel);padding:1.6rem;border:6px solid var(--wood)}
+.login input,.login button{width:100%;margin-bottom:.6rem}
+table{width:100%;border-collapse:collapse;background:var(--panel)}td,th{text-align:left;padding:.6rem;border-bottom:1px solid #d3ddd8}
+#msg{color:var(--bad);min-height:1.5em;padding:0 1.2rem;margin:.4rem 0}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<p id="msg" role="alert"></p>
+<script>
+let S = JSON.parse(sessionStorage.getItem('baia') || 'null'), view = 'board', projectId = null, refreshing = null;
+const app = document.getElementById('app'), msg = document.getElementById('msg');
+const STATUS = {TODO:'A fazer', IN_PROGRESS:'Em andamento', DONE:'Concluídas'};
+const PRIORITY = {LOW:'Baixa', MEDIUM:'Média', HIGH:'Alta'};
+// textContent em tudo: nada do que o usuário digita vira HTML
+function h(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter(k => k != null));
+  return e;
+}
+function save(s) { S = s; s ? sessionStorage.setItem('baia', JSON.stringify(s)) : sessionStorage.removeItem('baia'); }
+async function api(path, method = 'GET', body, retry = true) {
+  const headers = {'Content-Type':'application/json'};
+  if (S) headers.Authorization = 'Bearer ' + S.accessToken;
+  const r = await fetch(path, {method, headers, body: body && JSON.stringify(body)});
+  if (r.status === 401 && S && retry) {
+    // uma renovação por vez: reusar o mesmo refresh token derruba a sessão
+    refreshing ??= fetch('/api/auth/refresh', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({refreshToken:S.refreshToken})})
+      .then(async x => { if (x.ok) save(await x.json()); else save(null); })
+      .finally(() => refreshing = null);
+    await refreshing;
+    if (!S) { render(); throw new Error('Sua sessão expirou. Entre de novo.'); }
+    return api(path, method, body, false);
+  }
+  const data = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) throw new Error(data?.errors ? Object.entries(data.errors).map(e => e.join(': ')).join('; ')
+    : data?.detail || 'Erro ' + r.status);
+  return data;
+}
+async function run(fn) { msg.textContent = ''; try { await fn(); } catch (e) { msg.textContent = e.message; } }
+function form(fields, label, submit) {
+  const f = h('form', {className:'bar'});
+  for (const [name, placeholder, type = 'text'] of fields)
+    f.append(h('input', {name, placeholder, type, required:true, ariaLabel:placeholder}));
+  f.append(h('button', {}, label));
+  f.onsubmit = e => { e.preventDefault(); run(() => submit(Object.fromEntries(new FormData(f)))); };
+  return f;
+}
+function select(options, value, onchange, label) {
+  const s = h('select', {ariaLabel:label}, ...Object.entries(options).map(([v, t]) => h('option', {value:v}, t)));
+  s.value = value; s.onchange = () => run(() => onchange(s.value));
+  return s;
+}
+const button = (label, onclick, className = '') => h('button', {type:'button', className, onclick:() => run(onclick)}, label);
+
+function login(registering) {
+  const fields = registering
+    ? [['tenantName','Nome da organização'],['slug','Identificador (ex.: acme)'],['adminUsername','Usuário'],['adminPassword','Senha (mín. 8)','password']]
+    : [['username','Usuário'],['password','Senha','password']];
+  const f = form(fields, registering ? 'Criar organização' : 'Entrar', async d => {
+    const s = await api('/api/auth/' + (registering ? 'register-tenant' : 'login'), 'POST', d);
+    if (!s.tenant) throw new Error('Esta interface é para usuários de uma organização.');
+    save(s); view = 'board'; projectId = null; await render();
+  });
+  f.className = '';
+  app.replaceChildren(h('div', {className:'login'}, h('h1', {}, 'Baia'), f,
+    button(registering ? 'Já tenho conta' : 'Criar uma organização', () => login(!registering), 'alt')));
+}
+
+async function board(main) {
+  const projects = (await api('/api/projects?size=100')).content;
+  if (!projects.some(p => p.id === projectId)) projectId = projects[0]?.id || null;
+  const bar = h('div', {className:'bar'});
+  if (projects.length) bar.append(select(Object.fromEntries(projects.map(p => [p.id, p.name])), projectId,
+    async v => { projectId = v; await render(); }, 'Projeto'));
+  main.append(bar, form([['name','Nome do novo projeto']], 'Criar projeto', async d => {
+    projectId = (await api('/api/projects', 'POST', d)).id; await render();
+  }));
+  if (!projectId) return main.append(h('p', {}, 'Crie o primeiro projeto para começar a adicionar tarefas.'));
+  if (S.role === 'TENANT_ADMIN') bar.append(button('Excluir projeto', async () => {
+    if (confirm('Excluir o projeto e todas as tarefas dele?')) { await api('/api/projects/' + projectId, 'DELETE'); await render(); }
+  }, 'alt'));
+  const tasks = (await api(`/api/projects/${projectId}/tasks?size=100`)).content;
+  const add = form([['title','Título da tarefa']], 'Adicionar tarefa', async d => {
+    await api(`/api/projects/${projectId}/tasks`, 'POST', {...d, priority:priority.value, dueDate:due.value || null}); await render();
+  });
+  const priority = select(PRIORITY, 'MEDIUM', () => {}, 'Prioridade'), due = h('input', {type:'date', ariaLabel:'Prazo'});
+  add.lastChild.before(priority, due);
+  main.append(add, h('div', {className:'board'}, ...Object.entries(STATUS).map(([status, title]) => {
+    const list = tasks.filter(t => t.status === status);
+    return h('section', {className:'stall'}, h('h2', {}, `${title} (${list.length})`), ...list.map(t =>
+      h('div', {className:'task'}, h('strong', {}, t.title),
+        h('small', {}, 'Prioridade ' + PRIORITY[t.priority].toLowerCase() +
+          (t.dueDate ? ', prazo ' + t.dueDate.split('-').reverse().join('/') : '')),
+        select(STATUS, t.status, async v => { await api(`/api/tasks/${t.id}/status`, 'PATCH', {status:v}); await render(); }, 'Status'))));
+  })));
+}
+
+async function team(main) {
+  const users = (await api('/api/users?size=100')).content;
+  const add = form([['username','Usuário'],['password','Senha inicial','password']], 'Adicionar pessoa', async d => {
+    await api('/api/users', 'POST', d); await render();
+  });
+  main.append(add, h('table', {}, h('tr', {}, h('th', {}, 'Usuário'), h('th', {}, 'Papel'), h('th', {}, 'Situação')),
+    ...users.map(u => h('tr', {}, h('td', {}, u.username), h('td', {}, u.role === 'TENANT_ADMIN' ? 'Administrador' : 'Membro'),
+      h('td', {}, u.enabled ? 'Ativo' : 'Desativado')))));
+}
+
+async function render() {
+  if (!S) return login(false);
+  const info = await api('/api/tenant'), main = h('main');
+  const limit = u => u.used + (u.limit < 0 ? '' : ' de ' + u.limit);
+  const nav = (label, v) => button(label, async () => { view = v; await render(); }, view === v ? '' : 'alt');
+  if (view === 'board') await board(main); else await team(main);
+  app.replaceChildren(h('header', {}, h('h1', {}, info.name),
+    h('span', {}, `Plano ${info.plan}: ${limit(info.users)} usuários, ${limit(info.projects)} projetos`),
+    nav('Quadro', 'board'), S.role === 'TENANT_ADMIN' ? nav('Equipe', 'team') : null,
+    button('Sair', async () => {
+      const refreshToken = S.refreshToken; save(null); await render();
+      await api('/api/auth/logout', 'POST', {refreshToken});
+    }, 'alt')), main);
+}
+run(render);
+</script>
+</body>
+</html>
