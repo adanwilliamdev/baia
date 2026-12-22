@@ -71,3 +71,10 @@ app:
     # Se preenchidos e ainda não houver PLATFORM_ADMIN, ele é criado no boot.
     admin-username: ${BOOTSTRAP_ADMIN_USERNAME:}
     admin-password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+
+# Swagger: desligado por padrão para não expor o mapa da API em produção.
+springdoc:
+  api-docs:
+    enabled: ${API_DOCS_ENABLED:false}
+  swagger-ui:
+    enabled: ${API_DOCS_ENABLED:false}
