@@ -42,6 +42,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/**").permitAll()
                         // interface web (arquivo estático, sem dados)
                         .requestMatchers("/", "/index.html").permitAll()
+                        // só respondem quando a documentação está ligada (API_DOCS_ENABLED)
+                        .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/actuator/**").hasRole("PLATFORM_ADMIN")
                         .requestMatchers("/api/admin/**").hasRole("PLATFORM_ADMIN")
