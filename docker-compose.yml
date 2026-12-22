@@ -27,6 +27,7 @@ services:
       SPRING_DATASOURCE_USERNAME: saas_user
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-saas_password}
       SPRING_PROFILES_ACTIVE: docker
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-false}
       # Sem valor padrão de propósito: copie .env.example para .env e preencha.
       JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET no arquivo .env (mínimo de 32 caracteres)}
       # Primeiro administrador da plataforma (criado só se ainda não existir nenhum)
