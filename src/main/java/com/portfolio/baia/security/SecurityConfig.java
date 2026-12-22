@@ -40,6 +40,8 @@ public class SecurityConfig {
                         // login, o 403 viraria 401. /error só devolve o status, sem detalhes internos.
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/api/auth/**").permitAll()
+                        // interface web (arquivo estático, sem dados)
+                        .requestMatchers("/", "/index.html").permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
                         .requestMatchers("/actuator/**").hasRole("PLATFORM_ADMIN")
                         .requestMatchers("/api/admin/**").hasRole("PLATFORM_ADMIN")
