@@ -66,6 +66,15 @@ async function api(path, method = 'GET', body, retry = true) {
   return data;
 }
 async function run(fn) { msg.textContent = ''; try { await fn(); } catch (e) { msg.textContent = e.message; } }
+// percorre todas as páginas: a API devolve no máximo 100 itens por vez
+async function all(path) {
+  const items = [];
+  for (let page = 0; ; page++) {
+    const data = await api(`${path}?size=100&page=${page}`);
+    items.push(...data.content);
+    if (page + 1 >= data.totalPages) return items;
+  }
+}
 function form(fields, label, submit) {
   const f = h('form', {className:'bar'});
   for (const [name, placeholder, type = 'text'] of fields)
@@ -96,7 +105,7 @@ function login(registering) {
 }
 
 async function board(main) {
-  const projects = (await api('/api/projects?size=100')).content;
+  const projects = await all('/api/projects');
   if (!projects.some(p => p.id === projectId)) projectId = projects[0]?.id || null;
   const bar = h('div', {className:'bar'});
   if (projects.length) bar.append(select(Object.fromEntries(projects.map(p => [p.id, p.name])), projectId,
@@ -108,7 +117,8 @@ async function board(main) {
   if (S.role === 'TENANT_ADMIN') bar.append(button('Excluir projeto', async () => {
     if (confirm('Excluir o projeto e todas as tarefas dele?')) { await api('/api/projects/' + projectId, 'DELETE'); await render(); }
   }, 'alt'));
-  const tasks = (await api(`/api/projects/${projectId}/tasks?size=100`)).content;
+  const [tasks, members] = await Promise.all([all(`/api/projects/${projectId}/tasks`), all('/api/members')]);
+  const names = Object.fromEntries(members.map(u => [u.id, u.username]));
   const add = form([['title','Título da tarefa']], 'Adicionar tarefa', async d => {
     await api(`/api/projects/${projectId}/tasks`, 'POST', {...d, priority:priority.value, dueDate:due.value || null}); await render();
   });
@@ -120,19 +130,18 @@ async function board(main) {
       h('div', {className:'task'}, h('strong', {}, t.title),
         h('small', {}, 'Prioridade ' + PRIORITY[t.priority].toLowerCase() +
           (t.dueDate ? ', prazo ' + t.dueDate.split('-').reverse().join('/') : '')),
+        h('small', {}, t.assigneeId ? 'Responsável: ' + (names[t.assigneeId] || 'usuário desativado') : 'Sem responsável'),
         select(STATUS, t.status, async v => { await api(`/api/tasks/${t.id}/status`, 'PATCH', {status:v}); await render(); }, 'Status'), ' ',
         button('Abrir', () => openTask(t.id), 'alt'))));
   })));
 }
 
 async function openTask(id) {
-  const [task, me] = await Promise.all([api('/api/tasks/' + id), api('/api/me')]);
-  // só administradores podem listar a equipe; um membro pode atribuir a si mesmo
-  const users = S.role === 'TENANT_ADMIN' ? (await api('/api/users?size=100')).content : [me];
+  const [task, me, members] = await Promise.all([api('/api/tasks/' + id), api('/api/me'), all('/api/members')]);
   const people = {'':'Ninguém'};
-  for (const u of users) if (u.enabled !== false) people[u.id] = u.username;
-  if (task.assigneeId && !people[task.assigneeId])
-    people[task.assigneeId] = users.find(u => u.id === task.assigneeId)?.username || 'Outra pessoa';
+  for (const u of members) people[u.id] = u.username;
+  if (task.assigneeId && !people[task.assigneeId]) people[task.assigneeId] = 'Usuário desativado';
+  const canDelete = me.role !== 'MEMBER' || task.createdBy === me.id;
 
   const error = h('p', {className:'err', role:'alert'});
   const inside = fn => async () => { error.textContent = ''; try { await fn(); } catch (e) { error.textContent = e.message; } };
@@ -146,7 +155,7 @@ async function openTask(id) {
 
   const comments = h('div');
   const loadComments = async () => {
-    const list = (await api(`/api/tasks/${id}/comments?size=100`)).content;
+    const list = await all(`/api/tasks/${id}/comments`);
     comments.replaceChildren(...list.map(c => h('div', {className:'task'}, h('strong', {}, c.authorUsername), h('p', {}, c.body),
       c.authorId === me.id || S.role === 'TENANT_ADMIN'
         ? act('Apagar comentário', async () => { await api('/api/comments/' + c.id, 'DELETE'); await loadComments(); }, 'alt') : null)));
@@ -163,9 +172,9 @@ async function openTask(id) {
           dueDate:due.value || null, assigneeId:assignee.value || null, version:task.version});
         close();
       }),
-      act('Excluir tarefa', async () => {
+      canDelete ? act('Excluir tarefa', async () => {
         if (confirm('Excluir esta tarefa e os comentários?')) { await api('/api/tasks/' + id, 'DELETE'); close(); }
-      }, 'alt'),
+      }, 'alt') : null,
       act('Fechar', async () => close(), 'alt')),
     error, h('h3', {}, 'Comentários'), comments, text,
     act('Comentar', async () => {
@@ -179,7 +188,7 @@ async function openTask(id) {
 }
 
 async function team(main) {
-  const users = (await api('/api/users?size=100')).content;
+  const users = await all('/api/users');
   const add = form([['username','Usuário'],['password','Senha inicial','password']], 'Adicionar pessoa', async d => {
     await api('/api/users', 'POST', d); await render();
   });
