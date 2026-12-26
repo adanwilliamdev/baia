@@ -24,7 +24,7 @@ public final class TaskDtos {
             TaskPriority priority,
             UUID assigneeId,
             LocalDate dueDate,
-            /** Opcional: versão lida pelo cliente; se estiver desatualizada, 409. */
+            /** Obrigatória no PUT (ignorada no POST): versão lida pelo cliente; se estiver desatualizada, 409. */
             Long version) {
     }
 
