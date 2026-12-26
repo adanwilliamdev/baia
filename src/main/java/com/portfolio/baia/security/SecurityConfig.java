@@ -1,5 +1,6 @@
 package com.portfolio.baia.security;
 
+import com.portfolio.baia.user.UserRepository;
 import com.portfolio.baia.multitenancy.TenantFilter;
 import com.portfolio.baia.tenant.TenantDirectory;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -26,8 +27,9 @@ public class SecurityConfig {
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
                                             JwtService jwtService,
-                                            TenantDirectory tenantDirectory) throws Exception {
-        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(jwtService);
+                                            TenantDirectory tenantDirectory,
+                                            UserRepository userRepository) throws Exception {
+        JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(jwtService, userRepository);
         TenantFilter tenantFilter = new TenantFilter(tenantDirectory);
 
         http
