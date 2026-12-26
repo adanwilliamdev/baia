@@ -8,6 +8,7 @@ import com.portfolio.baia.multitenancy.TenantContext;
 import com.portfolio.baia.project.ProjectRepository;
 import com.portfolio.baia.security.AuthenticatedUser;
 import com.portfolio.baia.tenant.CurrentTenant;
+import com.portfolio.baia.user.Role;
 import com.portfolio.baia.user.User;
 import com.portfolio.baia.user.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -94,12 +95,18 @@ public class TaskService {
     public void delete(AuthenticatedUser actor, UUID id) {
         TenantContext.requireTenantId();
         Task task = find(id);
+        if (actor.role() == Role.MEMBER && !actor.userId().equals(task.getCreatedBy())) {
+            throw ApiException.forbidden("Only the creator or an administrator can delete a task");
+        }
         taskRepository.delete(task);
         auditService.record(actor, AuditAction.DELETE, ENTITY, id, task.getTitle());
     }
 
     private static void checkVersion(Long expected, long current) {
-        if (expected != null && expected != current) {
+        if (expected == null) {
+            throw ApiException.badRequest("Field 'version' is required to update");
+        }
+        if (expected != current) {
             throw ApiException.conflict("Resource was modified by someone else; reload and try again");
         }
     }
