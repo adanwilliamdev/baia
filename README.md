@@ -1,49 +1,59 @@
+<div align="center">
+
 # Baia
 
-**API SaaS multi-tenant para gestão de projetos e tarefas, em que cada organização tem seu próprio schema no PostgreSQL.**
+**API SaaS multi-tenant para gestão de projetos e tarefas, com um schema PostgreSQL por organização.**
 
-`Java 21` · `Spring Boot 4` · `PostgreSQL 16` · `Flyway` · `JWT` · `Docker` · `Testcontainers`
+![Java](https://img.shields.io/badge/Java-21-16324a)
+![Spring Boot](https://img.shields.io/badge/Spring_Boot-4-6DB33F)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)
+
+</div>
+
+![Quadro de tarefas](docs/screenshots/quadro.png)
 
 ## Sumário
 
-- [Visão geral](#visão-geral)
+- [Destaques](#destaques)
 - [Telas](#telas)
 - [Arquitetura](#arquitetura)
-- [Começando](#começando)
-- [Exemplos de uso](#exemplos-de-uso)
-- [Endpoints](#endpoints)
+- [Como executar](#como-executar)
+- [Uso da API](#uso-da-api)
 - [Regras de negócio](#regras-de-negócio)
 - [Segurança](#segurança)
 - [Configuração](#configuração)
 - [Testes e CI](#testes-e-ci)
-- [Produção](#produção)
+- [Produção e limitações](#produção-e-limitações)
 - [Próximos passos](#próximos-passos)
 
-## Visão geral
-
-A Baia atende várias organizações em uma única instância, mantendo os dados de cada uma isolados.
+## Destaques
 
 | Recurso | Descrição |
 |---|---|
-| Multi-tenancy | Um schema por organização |
-| Autenticação | Access token JWT e refresh token com rotação |
-| Papéis | `PLATFORM_ADMIN`, `TENANT_ADMIN` e `MEMBER` |
-| Projetos e tarefas | Responsável, prioridade, prazo, filtros, ordenação e comentários |
-| Planos | FREE, PRO e ENTERPRISE, com limites de uso |
-| Auditoria | Registro na mesma transação da operação |
+| Multi-tenancy | Um schema por organização, resolvido a partir do JWT |
+| Autenticação | Access token JWT e refresh token rotativo, com detecção de reuso |
+| Autorização | Papéis `PLATFORM_ADMIN`, `TENANT_ADMIN` e `MEMBER`, conferidos no banco a cada requisição |
+| Gestão | Projetos, tarefas com responsável, prioridade e prazo, filtros e comentários |
+| Planos | FREE, PRO e ENTERPRISE, com limites protegidos contra concorrência |
+| Consistência | Bloqueio otimista obrigatório nas edições |
+| Auditoria | Registro gravado na mesma transação da operação |
 | Observabilidade | Actuator, métricas Prometheus e logs correlacionados |
+
+**Stack:** Java 21, Spring Boot 4, Spring Security, Spring Data JPA, PostgreSQL 16, Flyway, JUnit 5, Testcontainers, Docker e GitHub Actions. A interface web é uma página estática em HTML, CSS e JavaScript, sem etapa de build.
 
 ## Telas
 
-A interface web abre em `http://localhost:8080`. As imagens usam dados de demonstração com a API simulada.
+A interface abre em `http://localhost:8080`. As capturas usam dados de demonstração com a API simulada.
 
-| Login | Equipe |
-|---|---|
-| ![Tela de login](docs/screenshots/login.png) | ![Tela de equipe](docs/screenshots/equipe.png) |
+### Login
+![Tela de login](docs/screenshots/login.png)
 
-![Quadro de tarefas](docs/screenshots/quadro.png)
+### Edição de tarefa e comentários
+![Edição de tarefa](docs/screenshots/tarefa.png)
 
-![Edição de tarefa com comentários](docs/screenshots/tarefa.png)
+### Equipe
+![Tela de equipe](docs/screenshots/equipe.png)
 
 ## Arquitetura
 
@@ -59,7 +69,7 @@ flowchart LR
     H --> S[(tenant_slug<br>projects, tasks, comments, audit)]
 ```
 
-O tenant vem do JWT. Usuários de um tenant não conseguem trocar de contexto pelo header `X-Tenant-ID`; apenas o `PLATFORM_ADMIN` o usa para escolher uma organização.
+O tenant vem do JWT. Um usuário não consegue trocar de organização pelo header `X-Tenant-ID`; apenas o `PLATFORM_ADMIN` o usa para escolher uma.
 
 ```mermaid
 erDiagram
@@ -75,101 +85,64 @@ src/main/java/com/portfolio/baia
 ├── multitenancy   resolução do schema por requisição
 ├── security       JWT, autorização e rate limit
 ├── tenant         cadastro, planos e provisionamento
-├── user           usuários da organização
+├── user           usuários e membros da organização
 ├── project        projetos
 ├── task           tarefas e comentários
 ├── audit          trilha de auditoria
 └── common         erros, paginação e validações
 ```
 
-## Começando
+## Como executar
 
 **Pré-requisitos:** Docker com Docker Compose. Para rodar fora do container, também o JDK 21.
 
-### Com Docker Compose
-
 ```bash
-cp .env.example .env   # preencha JWT_SECRET (mín. 32) e a senha do admin (mín. 12)
+cp .env.example .env   # JWT_SECRET (mín. 32) e senha do admin (mín. 12)
 docker compose up --build
 ```
 
-A API responde em `http://localhost:8080`. Confira com `curl http://localhost:8080/actuator/health`.
+Verifique com `curl http://localhost:8080/actuator/health`.
 
-### Em desenvolvimento
+Para desenvolvimento:
 
 ```bash
 docker compose up db -d
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
-No Windows, use `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"`.
+No Windows: `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"`.
 
-> **Atenção:** o profile `dev` usa segredo e senha públicos. Nunca o use em um ambiente acessível por terceiros.
+> **Atenção:** o profile `dev` usa segredo e senha públicos. Não o use em ambiente acessível por terceiros.
 
-## Exemplos de uso
-
-Os valores abaixo são ilustrativos.
-
-### 1. Cadastrar uma organização
+## Uso da API
 
 ```bash
+# 1. Cadastrar uma organização (a resposta traz o accessToken)
 curl -X POST http://localhost:8080/api/auth/register-tenant \
   -H 'Content-Type: application/json' \
   -d '{"tenantName":"Acme","slug":"acme","adminUsername":"ana","adminPassword":"senha-segura-123"}'
-```
 
-```json
-{
-  "accessToken": "<jwt>",
-  "refreshToken": "<token>",
-  "tokenType": "Bearer",
-  "expiresIn": 900,
-  "role": "TENANT_ADMIN",
-  "tenant": "acme"
-}
-```
-
-### 2. Criar um projeto
-
-```bash
 TOKEN="<accessToken>"
+
+# 2. Criar um projeto
 curl -X POST http://localhost:8080/api/projects \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"name":"Site novo","description":"Redesign"}'
-```
+  -d '{"name":"Site novo"}'
 
-### 3. Criar e filtrar tarefas
-
-```bash
+# 3. Criar uma tarefa
 curl -X POST http://localhost:8080/api/projects/<projectId>/tasks \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"title":"Publicar landing page","priority":"HIGH","dueDate":"2027-01-15"}'
 
-curl "http://localhost:8080/api/projects/<projectId>/tasks?priority=HIGH&sort=dueDate&dir=asc" \
-  -H "Authorization: Bearer $TOKEN"
+# 4. Editar (envie a version lida)
+curl -X PUT http://localhost:8080/api/tasks/<taskId> \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"title":"Publicar landing page","priority":"MEDIUM","version":0}'
 ```
 
-### 4. Consultar plano e consumo
+A documentação interativa fica em `/swagger-ui.html`. Ela vem ligada no profile `dev`; no Docker, defina `API_DOCS_ENABLED=true`.
 
-```bash
-curl http://localhost:8080/api/tenant -H "Authorization: Bearer $TOKEN"
-```
-
-```json
-{
-  "name": "Acme",
-  "slug": "acme",
-  "plan": "FREE",
-  "users": { "used": 1, "limit": 5 },
-  "projects": { "used": 1, "limit": 3 }
-}
-```
-
-Os erros seguem o RFC 9457 (`application/problem+json`).
-
-## Endpoints
-
-A documentação interativa (Swagger UI) fica em `http://localhost:8080/swagger-ui.html`. Ela vem ligada no profile `dev`; no Docker, defina `API_DOCS_ENABLED=true` no `.env`. Use **Authorize** para informar o access token.
+### Endpoints
 
 | Método | Caminho | Descrição | Acesso |
 |---|---|---|---|
@@ -180,14 +153,16 @@ A documentação interativa (Swagger UI) fica em `http://localhost:8080/swagger-
 | GET | `/api/me` | Usuário atual | Autenticado |
 | POST | `/api/me/password` | Troca a senha | Autenticado |
 | GET | `/api/tenant` | Plano e consumo | Tenant |
-| GET, POST | `/api/users` | Lista (paginada) e cria usuários | `TENANT_ADMIN` |
+| GET | `/api/members` | Usuários ativos (id e nome) | Tenant |
+| GET, POST | `/api/users` | Lista e cria usuários | `TENANT_ADMIN` |
 | PATCH, DELETE | `/api/users/{id}` | Altera ou remove | `TENANT_ADMIN` |
 | GET, POST | `/api/projects` | Lista e cria projetos | Tenant |
 | GET, PUT | `/api/projects/{id}` | Consulta e altera | Tenant |
 | DELETE | `/api/projects/{id}` | Remove projeto e tarefas | Administradores |
 | GET, POST | `/api/projects/{id}/tasks` | Lista e cria tarefas | Tenant |
 | GET | `/api/tasks/mine` | Minhas tarefas | Tenant |
-| GET, PUT, DELETE | `/api/tasks/{id}` | Consulta, altera e remove | Tenant |
+| GET, PUT | `/api/tasks/{id}` | Consulta e altera | Tenant |
+| DELETE | `/api/tasks/{id}` | Remove a tarefa | Criador ou administradores |
 | PATCH | `/api/tasks/{id}/status` | Muda o status | Tenant |
 | GET, POST | `/api/tasks/{id}/comments` | Lista e cria comentários | Tenant |
 | PUT | `/api/comments/{id}` | Edita comentário | Autor |
@@ -199,6 +174,8 @@ A documentação interativa (Swagger UI) fica em `http://localhost:8080/swagger-
 | GET | `/actuator/health`, `/actuator/info` | Saúde e informações | Público |
 | GET | `/actuator/prometheus` | Métricas | `PLATFORM_ADMIN` |
 
+As listagens aceitam `page` e `size` (máximo 100). A lista de organizações não é paginada. Os erros seguem o RFC 9457 (`application/problem+json`).
+
 ## Regras de negócio
 
 | Plano | Usuários | Projetos |
@@ -207,18 +184,20 @@ A documentação interativa (Swagger UI) fica em `http://localhost:8080/swagger-
 | PRO | 50 | 100 |
 | ENTERPRISE | Ilimitado | Ilimitado |
 
-- Ultrapassar um limite retorna `402`. A linha do tenant é travada durante a verificação.
+- Ultrapassar um limite retorna `402`.
+- Um `MEMBER` só exclui as tarefas que criou.
+- `PUT` de tarefa e projeto exige `version`: ausente retorna `400`, desatualizada retorna `409`.
 - **Filtros de tarefas:** `status`, `priority`, `assigneeId`, `q`, `dueBefore` e `overdue`.
 - **Ordenação:** `sort` (`createdAt`, `updatedAt`, `dueDate`, `title`) e `dir` (`asc`, `desc`).
-- **Edição concorrente:** envie o campo `version` no `PUT`; uma versão antiga retorna `409`.
-- **Comentários:** são apagados junto com a tarefa, e o texto não é copiado para a auditoria.
+- Comentários são apagados com a tarefa, e o texto não é copiado para a auditoria.
 
 ## Segurança
 
 - Senhas com BCrypt, limitadas a 72 bytes.
-- Refresh tokens armazenados somente como hash SHA-256.
-- O reuso de um token já rotacionado revoga todas as sessões do usuário.
-- Troca de senha e desativação de usuário revogam as sessões.
+- Papel e situação do usuário são lidos do banco a cada requisição. Rebaixar, desativar ou remover alguém vale imediatamente, mesmo com um access token ainda não expirado.
+- Operações de administração de usuários travam o tenant e reconferem o autor, evitando que rebaixamentos simultâneos deixem a organização sem administrador.
+- Refresh tokens armazenados somente como hash SHA-256; o reuso de um token rotacionado revoga todas as sessões.
+- Troca de senha e desativação de usuário revogam os refresh tokens.
 - Rate limit por IP em login, refresh e cadastro.
 
 ## Configuração
@@ -242,13 +221,14 @@ A documentação interativa (Swagger UI) fica em `http://localhost:8080/swagger-
 ./mvnw verify
 ```
 
-Os testes de integração usam Testcontainers e exigem o Docker em execução. Eles cobrem isolamento entre tenants, concorrência, sessões, permissões, auditoria e provisionamento. O GitHub Actions roda o build, os testes e a imagem Docker.
+Os testes de integração usam Testcontainers e exigem Docker em execução. Cobrem isolamento entre tenants, concorrência, sessões, permissões, revogação de acesso, auditoria e provisionamento. O GitHub Actions executa o build, os testes e a imagem Docker.
 
-## Produção
+## Produção e limitações
 
-- O cache de tenants e o rate limit são locais a cada instância. Com várias réplicas, considere Redis ou um API gateway.
+- Cache de tenants e rate limit são locais a cada instância. Com várias réplicas, considere Redis ou um API gateway.
 - Atrás de proxy, configure `server.forward-headers-strategy=native`.
-- Access tokens já emitidos valem até expirar.
+- A conferência do usuário custa uma consulta por requisição autenticada.
+- O nome de usuário é único em toda a plataforma.
 - Clientes devem fazer uma renovação de token por vez.
 - Com muitos tenants, rode as migrations em um job separado.
 - Cada resposta traz `X-Request-ID`, e os logs mostram `[requestId|tenant|user]`.
@@ -256,6 +236,9 @@ Os testes de integração usam Testcontainers e exigem o Docker em execução. E
 ## Próximos passos
 
 - [x] Documentação OpenAPI/Swagger
-- [ ] Login por e-mail e convite de usuários
-- [x] Interface web (login, quadro de tarefas e equipe)
+- [x] Interface web (login, quadro e equipe)
 - [x] Comentários, edição de tarefas e responsáveis na interface
+- [ ] Login por e-mail e convite de usuários
+- [ ] Desativação de usuários, troca de senha e auditoria na interface
+- [ ] Filtros de tarefas na interface
+- [ ] Histórico de alterações por tarefa
