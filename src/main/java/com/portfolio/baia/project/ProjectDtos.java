@@ -16,7 +16,7 @@ public final class ProjectDtos {
             @Size(max = 5000) String description,
             /** Opcional: ACTIVE (padrão) ou ARCHIVED. */
             ProjectStatus status,
-            /** Opcional: versão lida pelo cliente; se estiver desatualizada, 409. */
+            /** Obrigatória no PUT (ignorada no POST): versão lida pelo cliente; se estiver desatualizada, 409. */
             Long version) {
     }
 
