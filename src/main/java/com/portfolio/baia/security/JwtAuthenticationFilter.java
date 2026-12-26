@@ -1,5 +1,7 @@
 package com.portfolio.baia.security;
 
+import com.portfolio.baia.user.User;
+import com.portfolio.baia.user.UserRepository;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -18,6 +20,8 @@ import java.util.List;
 /**
  * Autentica via "Authorization: Bearer <jwt>". Token ausente/inválido apenas deixa a requisição
  * anônima; o entry point (401) e as regras de autorização decidem o resto.
+ * O token prova a identidade, mas papel e situação vêm do BANCO a cada requisição: assim um usuário
+ * desativado, removido ou rebaixado perde o acesso na hora, sem esperar o token expirar.
  * Não é @Component de propósito: é registrado só na cadeia do Spring Security (SecurityConfig).
  */
 @Slf4j
@@ -27,8 +31,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
 
-    public JwtAuthenticationFilter(JwtService jwtService) {
+    private final UserRepository userRepository;
+
+    public JwtAuthenticationFilter(JwtService jwtService, UserRepository userRepository) {
         this.jwtService = jwtService;
+        this.userRepository = userRepository;
     }
 
     @Override
@@ -37,16 +44,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith(BEARER)) {
             try {
-                AuthenticatedUser user = jwtService.parse(header.substring(BEARER.length()).trim());
-                var authentication = UsernamePasswordAuthenticationToken.authenticated(
-                        user, null, List.of(new SimpleGrantedAuthority("ROLE_" + user.role().name())));
-                authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                SecurityContextHolder.getContext().setAuthentication(authentication);
+                AuthenticatedUser claims = jwtService.parse(header.substring(BEARER.length()).trim());
+                userRepository.findById(claims.userId())
+                        .filter(User::isEnabled)
+                        .ifPresent(account -> authenticate(request, claims, account));
             } catch (JwtException | IllegalArgumentException e) {
                 log.debug("Rejected JWT: {}", e.getMessage());
                 SecurityContextHolder.clearContext();
             }
         }
         chain.doFilter(request, response);
+    }
+
+    private static void authenticate(HttpServletRequest request, AuthenticatedUser claims, User account) {
+        var user = new AuthenticatedUser(claims.userId(), claims.username(), account.getRole(),
+                claims.tenantId(), claims.tenantSlug());
+        var authentication = UsernamePasswordAuthenticationToken.authenticated(
+                user, null, List.of(new SimpleGrantedAuthority("ROLE_" + user.role().name())));
+        authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+        SecurityContextHolder.getContext().setAuthentication(authentication);
     }
 }
