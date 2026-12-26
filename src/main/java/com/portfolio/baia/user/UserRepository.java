@@ -19,5 +19,7 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Page<User> findAllByTenantId(UUID tenantId, Pageable pageable);
 
+    Page<User> findAllByTenantIdAndEnabledTrue(UUID tenantId, Pageable pageable);
+
     Optional<User> findByIdAndTenantId(UUID id, UUID tenantId);
 }
