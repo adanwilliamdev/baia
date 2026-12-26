@@ -68,7 +68,10 @@ public class ProjectService {
     public Project update(AuthenticatedUser actor, UUID id, ProjectDtos.ProjectRequest request) {
         TenantContext.requireTenantId();
         Project project = find(id);
-        if (request.version() != null && request.version() != project.getVersion()) {
+        if (request.version() == null) {
+            throw ApiException.badRequest("Field 'version' is required to update");
+        }
+        if (request.version() != project.getVersion()) {
             throw ApiException.conflict("Resource was modified by someone else; reload and try again");
         }
         project.setName(request.name());
