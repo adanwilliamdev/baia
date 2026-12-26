@@ -47,6 +47,7 @@ public class UserService {
         // trava o tenant: duas criações simultâneas não passam juntas pelo limite do plano
         Tenant tenant = tenantRepository.findByIdForUpdate(tenantId)
                 .orElseThrow(() -> ApiException.notFound("Tenant not found"));
+        requireActiveAdmin(actor, tenantId);
         planLimits.checkCanAddUser(tenant, userRepository.countByTenantId(tenantId));
 
         User user = new User();
@@ -79,7 +80,7 @@ public class UserService {
         if (request.role() == Role.PLATFORM_ADMIN) {
             throw ApiException.badRequest("Role not allowed: " + request.role());
         }
-        User user = userRepository.findByIdAndTenantId(userId, requireTenantId(actor))
+        User user = userRepository.findByIdAndTenantId(userId, lockAsAdmin(actor))
                 .orElseThrow(() -> ApiException.notFound("User not found"));
 
         StringBuilder changes = new StringBuilder(user.getUsername());
@@ -103,11 +104,29 @@ public class UserService {
         if (actor.userId().equals(userId)) {
             throw ApiException.badRequest("You cannot delete your own account");
         }
-        User user = userRepository.findByIdAndTenantId(userId, requireTenantId(actor))
+        User user = userRepository.findByIdAndTenantId(userId, lockAsAdmin(actor))
                 .orElseThrow(() -> ApiException.notFound("User not found"));
         taskRepository.unassign(userId, Instant.now());
         userRepository.delete(user);
         auditService.record(actor, AuditAction.DELETE, ENTITY, userId, user.getUsername());
+    }
+
+    /**
+     * Trava o tenant e só então confere o autor. Sem a trava, dois administradores rebaixando um ao
+     * outro ao mesmo tempo passariam os dois e a organização ficaria sem nenhum.
+     */
+    private UUID lockAsAdmin(AuthenticatedUser actor) {
+        UUID tenantId = requireTenantId(actor);
+        tenantRepository.findByIdForUpdate(tenantId)
+                .orElseThrow(() -> ApiException.notFound("Tenant not found"));
+        requireActiveAdmin(actor, tenantId);
+        return tenantId;
+    }
+
+    private void requireActiveAdmin(AuthenticatedUser actor, UUID tenantId) {
+        userRepository.findByIdAndTenantId(actor.userId(), tenantId)
+                .filter(u -> u.isEnabled() && u.getRole() == Role.TENANT_ADMIN)
+                .orElseThrow(() -> ApiException.forbidden("Administrator access was revoked"));
     }
 
     private static UUID requireTenantId(AuthenticatedUser actor) {
